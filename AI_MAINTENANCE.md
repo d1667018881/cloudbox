@@ -3,8 +3,12 @@
 > **本文件是 AI 接手的必读文档。** 任何 AI（或人类）接手本项目的开发/维护，
 > 请先完整阅读本文件 + `README.md`，再动手改代码。
 > **动手前必看第 0 节之后的「交付前必做（Checklist）」。**
-> 本文档最后更新：2026-09-25（新增 `docs/` 证据文件索引；§38 补作废标注；
-> §9 两处旧结论加更正注。正文各节的 commit 标注保留原状）。
+> 本文档最后更新：~~2026-09-25（新增 `docs/` 证据文件索引；§38 补作废标注；
+> §9 两处旧结论加更正注。正文各节的 commit 标注保留原状）~~
+> **2026-10-16（V60，v1.0.1）**：§7.3 CI 发布流程按 V40/V59 现行实现重写
+> （资产名 CloudBox-<tag>.apk、tag=aapt 从 APK 产物提取、VERSION_NAME 手动
+> 维护+patch 逢 9 进位）；§7.2 keystore 泄密残留行修正（密码走 GitHub
+> Secrets）；§10 接手指针更新至 §45.26；§45.26 行数口径修正（6 文件）。
 >
 > 📎 **本文档引用的原始证据文件（逆向报告、设置项审计、断言审计、功能对照表）**
 > **都在仓库 `docs/` 目录，入口见 `docs/README.md`。§39.5 提到的
@@ -386,7 +390,7 @@ resolve(shareUrl, password):
 修改代码 → git push 到 main（或走 GitHub REST API 更新文件）
         → CI（GitHub Actions）自动构建 release APK
         → apksigner 验签 → 发布到 GitHub Release（tag 带时间戳）
-        → 从 Release 下载 app-release.apk 安装验证
+        → 从 Release 下载 CloudBox-<tag>.apk 安装验证（V40 起资产名）
 ```
 
 - 构建结果以 Release 形式产出：https://github.com/d1667018881/cloudbox/releases/latest
@@ -397,21 +401,35 @@ resolve(shareUrl, password):
 
 ### 7.2 签名（可覆盖安装的关键）
 - keystore：`app/keystore/cloudbox-release.keystore`
-- keystore 密码与 keyAlias：`cloudbox`（密码已从文档移除，见下方说明）
+- ~~keystore 密码与 keyAlias：`cloudbox`（密码已从文档移除，见下方说明）~~
+  **（2026-10-16 审计修正：上行是泄密残留+自相矛盾。现行=密码经 GitHub
+  Secrets `KEYSTORE_PASSWORD` 注入 CI，本地 build.gradle.kts 回退占位
+  "change-me"不可用；keyAlias=`cloudbox` 可写；密码原文不落任何文档）**
 - **debug 和 release 共用此 keystore**（build.gradle.kts signingConfigs），无 applicationId 后缀差异
 - 指纹 SHA-256：`f3f6bbc6c413bfc880a61b2b4595600c8ad389327318639edf50baf82c3f5c3f`
 - 结论：本地 debug / 本地 release / CI release 三路签名一致 → 互相覆盖安装
 - 更换 keystore = 用户必须卸载重装（会破坏"签名一致"，非必要不动）
 
 ### 7.3 CI 发布流程（.github/workflows/build.yml）
+
+~~push 到 main → gradle assembleRelease → gh release create v0.1.0-<时间戳>，
+Release 资产名固定 app-release.apk，tag 带时间戳~~
+
+**现行流程（V40 起 9/26 资产名、V59 起 10/13 tag/版本号规约，2026-10-16 实测核对）**：
 ```
-push 到 main（或 workflow_dispatch）→
-  checkout → JDK17 → Android SDK(platform-34) → gradle 8.9 →
-  gradle assembleRelease → apksigner verify（验签）→
-  gh release create v0.1.0-<时间戳>（APK 发布到 Release，--latest）
+push 到 main（paths-ignore: **.md / docs/**，纯文档提交不烧号 V57）→
+  checkout → JDK17 → Android SDK → precheck（V59，秒级静态检查，红=快速失败）→
+  gradle assembleRelease（versionName=workflow 顶部 VERSION_NAME 注入，手动维护）→
+  aapt dump badging 提取产物 versionName → TAG=v<versionName>（名实相符）→
+  apksigner verify（验签，指纹 F3:F6:BB:C6...）→
+  gh release create $TAG，资产名 CloudBox-<tag>.apk（如 CloudBox-v1.0.1.apk），--latest
 ```
-- Release 资产名固定 `app-release.apk`
-- 每次 push 都会构建 + 发新 Release（tag 带时间戳，不覆盖旧版）
+- **版本号规约（V59 起）**：VERSION_NAME 手动维护写死在 build.yml 顶部；
+  发版=此处 +1（1.0.0 → 1.0.1 …）；**patch 逢 9 进位**（1.0.9 的下一个是 1.1.0，
+  1.9.9 的下一个是 2.0.0）；versionCode 仍= run_number 不受影响
+- **改版本号必全仓 grep 公式点**（V59 教训：build.yml VERSION_NAME 是唯一真源，
+  gradle 从 CI env 注入，本地无硬编码版本）
+- release 列表保持整洁：同码重复构建的空包按 V58 方法清理（release+tag API 204）
 
 ### 7.4 远程域名配置（Gist JSON 格式）
 ```json
@@ -498,7 +516,8 @@ push 到 main（或 workflow_dispatch）→
 
 ## 10. AI 接手第一步（Checklist）
 
-1. ✅ 完整阅读本文件 + `README.md`；**先看「交付前必做 Checklist」与 §39（最近一轮改动）**
+1. ✅ 完整阅读本文件 + `README.md`；**先看「交付前必做 Checklist」与
+   ~~§39（最近一轮改动）~~ §45.26 / §45（V43-V60 系列，2026-10-16 更新）**
 2. ✅ 浏览 `docs/README.md`：原始证据文件索引（原版 APK 逆向报告 / 设置项默认值审计 /
    断言可靠性审计 / 功能对照表）。**本文档引用的 `audit_*.md` 等都在仓库 `docs/` 里**
 3. ✅ 拉取代码（https://github.com/d1667018881/cloudbox，私有，需 token）
@@ -3980,6 +3999,8 @@ welcome 公告）。此机制保留不动。
 
 ### 45.5 V43b 顶栏对齐蓝云截图（2026-09-30 二次精修，db2c9a1 后追加）
 
+> （45.4 为历史跳号，无内容缺失——V44/V45 见 45.7/45.8）
+
 收到蓝云参考截图（两次上传失败后第三次成功），VLM 拆解其布局：
 顶栏=汉堡+标题+仅一个下载图标；搜索条=胶囊状集成 home/视图切换/搜索；
 无底栏+FAB。对照后二次精修：
@@ -4717,7 +4738,9 @@ Kotlin 运算符重载是本次两连红的根源；②改版本号必须全仓 
    子目录）；「第三方下载器」开关开启才弹系统选择器交直链。
 
 **验证**：precheck 抓到铃声删除留下的孤儿 import Intent（V59 上线的
-反向 import 检查首次实战）；git diff 五文件复核；铃声引用全仓清零。
+反向 import 检查首次实战）；~~git diff 五文件复核~~（2026-10-25 审计修正：
+提交实为 **6 文件**=5 代码+1 workflow 版本号 1.0.0→1.0.1，净 -84 行含
+workflow；"-82 行"=纯代码部分口径）；铃声引用全仓清零。
 
 **验收要点（装 1.0.1 后）**：
 - 搜索→点文件夹→返回=回主页（不是搜索页）；在文件页发起搜索→点
