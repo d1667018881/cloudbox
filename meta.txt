@@ -1,0 +1,4 @@
+source=CloudBox-v1.0.2.apk
+sha256=136ce9c81b7c9a713625df59312897717ac398050e0ccd0a3dc366e36aaf5316
+chunk_size=80000
+count=472
