@@ -172,7 +172,18 @@ jobs:
           NOTES=$(printf '%s' "$NOTES" | sed '/./,$!d' | awk 'BEGIN{blank=0} /^[[:space:]]*$/{blank++; if(blank>1) next} {blank=0; print}')
           [ -z "$NOTES" ] && NOTES="自动构建"
 
-          gh release create "$TAG" "$APK_NAME" \
-            --repo "${{ github.repository }}" \
-            --title "CloudBox $TAG" \
-            --notes "$NOTES" --latest
+          # ── V61：tag 已存在时只覆盖同名资产，不再让整个 job 标红。
+          #    场景：工具类改动（如新增 .github/workflows/dist.yml）会触发一次
+          #    重建，但代码与上一版完全相同 → aapt 提取出的 TAG 相同。
+          #    此时 `gh release create` 会报 "release already exists"，job 红；
+          #    用 upload --clobber 覆盖即可（内容同源，不会产生第二个版本号）。
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "release $TAG 已存在，覆盖同名资产"
+            gh release upload "$TAG" "$APK_NAME" \
+              --repo "${{ github.repository }}" --clobber
+          else
+            gh release create "$TAG" "$APK_NAME" \
+              --repo "${{ github.repository }}" \
+              --title "CloudBox $TAG" \
+              --notes "$NOTES" --latest
+          fi

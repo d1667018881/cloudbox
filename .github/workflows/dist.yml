@@ -1,0 +1,72 @@
+name: Dist Shards
+
+# 用途：把 Release 里的 APK 切成小片推到 dist 分支，供无法直连
+# release-assets.githubusercontent.com 的环境（如本项目使用的沙箱）用
+# GitHub Contents API 逐片取回再拼接。
+#
+# 触发：Actions → Dist Shards → Run workflow，填 tag（如 v1.0.2）。
+# 产物：dist 分支下 part.NNN 与 parts.txt（清单 + 片数）。
+#
+# 为什么单独一个 workflow：
+# 1. 不污染 Build APK 的版本号逻辑（这里不构建、不发布，只搬运）；
+# 2. Release 资产在 runner 内下载是全速的，比在受限网络里重下 37MB 快得多。
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要切分的 Release tag（例如 v1.0.2）'
+        required: true
+      chunk_size:
+        description: '每片字节数（默认 80000，Contents API 单文件安全上限内）'
+        required: false
+        default: '80000'
+
+permissions:
+  contents: write
+
+jobs:
+  shards:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download release APK
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p shards
+          gh release download "${{ inputs.tag }}" \
+            --repo "${{ github.repository }}" \
+            --pattern "*.apk" \
+            --dir shards
+          ls -l shards
+          test -n "$(ls shards/*.apk 2>/dev/null)" || { echo "Release 里没有 APK 资产"; exit 1; }
+
+      - name: Split into shards
+        run: |
+          cd shards
+          APK=$(basename "$(ls *.apk | head -1)")
+          SHA=$(sha256sum "$APK" | cut -d' ' -f1)
+          split -b "${{ inputs.chunk_size }}" -d -a 3 "$APK" part.
+          rm -f "$APK"
+          ls part.* | sort > parts.txt
+          {
+            echo "source=$APK"
+            echo "sha256=$SHA"
+            echo "chunk_size=${{ inputs.chunk_size }}"
+            echo "count=$(ls part.* | wc -l)"
+          } > meta.txt
+          cat meta.txt
+          ls -l | head -5
+
+      - name: Push shards to dist branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd shards
+          git init -q
+          git config user.email "ci-bot@users.noreply.github.com"
+          git config user.name "ci-bot"
+          git checkout -q -b dist
+          git add .
+          git commit -qm "shards: ${{ inputs.tag }}"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" dist
