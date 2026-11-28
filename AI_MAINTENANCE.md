@@ -4748,3 +4748,49 @@ workflow；"-82 行"=纯代码部分口径）；铃声引用全仓清零。
 - 设置页「下载完成铃声」条目消失；旧备份导入不报错
 - **版本号显示 1.0.1**（TA 手上是 231——装 10/13 发的 v1.0.0 或直接
   等 1.0.1 都行，**别再测 231**，红点/三段式比较都是 v1.0.0 才有）
+
+---
+
+## 46. V61：第一批防御性改进（2026-11-28，借鉴 LanCloud 源码审查）
+
+**来源**：对 `Tgaisen/LanCloud`（蓝奏云 Flutter 客户端，Apache-2.0，174 个 dart
+文件）做了逐文件对比审查，结论是"机制可抄、代码不可整体移植"。本轮只做
+"补防御"的五项，**不改任何主链路、不加新功能**。
+
+### 46.1 五项改动
+
+| # | 改动 | 文件 | 为什么 |
+|---|---|---|---|
+| 1 | 备份码 V2 信封（`CBOX2:`） | `core/data/local/crypto/BackupCrypto.kt` | 旧版 `CBOX1:` 把 KDF 参数放在外面（固定 100k 迭代），**以后想提高迭代数，老备份就解不开**。V2 把 `version/algorithm/kdf{algorithm,iterations,salt}/nonce/mac/ciphertext` 全写进信封，迭代提到 600k；读取时迭代限制在 1,000~2,000,000 防恶意备份卡死设备；`CBOX1:` 仍可解 |
+| 2 | 文件名比较器 `NameOrder` | `common/NameOrder.kt`（新）+ `FileListViewModel.SortMode` + `ShareModels.DownloadSortMode` | 原来直接 `Collator.compare`：①没有数字自然序（`第10个` 排在 `第2个` 前）②SECONDARY 下大小写同名判等、结果抖动。新比较器=数字段按数值比 + 非数字段用 Collator PRIMARY（保留拼音序）+ compareTo 兜底 |
+| 3 | 收藏检查进程内互斥 | `core/data/repository/ShareRepositoryImpl.kt` | 后台 Worker 与收藏页手动检查会同时跑：同一条收藏被写两遍、请求量翻倍更容易撞风控。拿不到锁直接返回失败（UI 显示「正在检查收藏夹，请稍候」），不排队 |
+| 4 | Worker 进度上报 | `feature/favorites/FavoriteUpdateCheckWorker.kt` | `checkFolderUpdates` 早就有 `onProgress`，但 Worker 丢掉了。现在写进 `WorkInfo.progress`（`check_done/check_total/check_current`），后续任何界面可观察 |
+| 5 | 下载两道校验 | `core/data/repository/DownloadRepositoryImpl.kt` | ①请求头加 `Accept-Encoding: identity`（禁 gzip 透明解压，否则挑战页解压后落成 HTML，V47 的文件头识别失效）②`STATUS_SUCCESSFUL` 时比对 `BYTES_DOWNLOADED_SO_FAR == TOTAL_SIZE_BYTES`，不等判失败并删半截文件（total/downloaded ≤0 时跳过，避免误判） |
+| 6 | 全局请求节流 | `core/data/remote/ThrottleInterceptor.kt`（新）+ `LanzouApiClient` | 现有防风控延时都写在调用点，新增调用点忘加就漏。HTTP 层兜底：任意两次真实请求间隔 ≥120ms，挂在拦截器链**最内层**，重试也算；并发请求排队取号 |
+
+### 46.2 刻意没做的（记下来免得下次重新纠结）
+
+- **没换自研下载器**：LanCloud 的 `resumable_downloader`（.part + Range + 分片
+  + Content-Range 校验）很强，但要替换系统 DownloadManager，动的是最稳的一条链路。
+  只先补上面两道校验；真正要做时按它的防御清单做（`docs` 里 §S5 有清单）。
+- **没做拼音 sort key**：LanCloud 用拼音库生成可缓存 key，我们不想为此引依赖，
+  折中保留 Collator（拼音序）+ 自写数字段比较。
+- **没动 `pause` 语义**：要断点续传必须"暂停不 remove"（remove 会删临时文件），
+  牵涉 DownloadManager 生命周期，单独排期。
+
+### 46.3 验收要点（装 1.0.2 后）
+
+- 备份：生成带密码的备份码 → 应能正常恢复；**旧版 `CBOX1:` 备份码仍能恢复**
+- 排序：名称 A→Z 下 `第2个` 应排在 `第10个` 前面；同列表反复排序顺序不变
+- 收藏：在收藏页点「检查更新」的同时等到后台自动检查，只应有一个真正在跑，
+  另一个提示「正在检查收藏夹，请稍候」
+- 下载：正常文件下载大小与云端一致；被风控拦截的那次应显示失败而不是"已完成"
+
+### 46.4 已知残留
+
+- `ShareRepositoryImpl.checkFolderUpdates` 的 `runCatching` 会吞
+  `CancellationException`（V61 之前就这样）。本轮加了 `also { 释放锁 }` 保证锁
+  一定释放，但取消传播本身仍是待办。
+- 备份码长度比 V1 增加约 15~20%（JSON 信封 + 分段 base64），设置页只显示 8 行
+  截断、复制走全文，不影响功能。
+

@@ -179,15 +179,16 @@ class DataBackupRepository @Inject constructor(
      * 而不是选完文件直接覆盖。
      */
     /**
-     * 生成「备份码」：不给密码时返回明文 JSON 原文；给了密码则加密成 `CBOX1:` 串
-     * （见 [BackupCrypto]）。加密后的码可直接复制 / 分享，密码不随码携带。
+     * 生成「备份码」：不给密码时返回明文 JSON 原文；给了密码则加密成
+     * `CBOX2:` 串（V61 起为 JSON 信封，见 [BackupCrypto]；旧的 `CBOX1:` 仍可解）。
+     * 加密后的码可直接复制 / 分享，密码不随码携带。
      */
     fun buildBackupToken(json: String, password: String?): String =
         if (password.isNullOrEmpty()) json else BackupCrypto.encrypt(json, password)
 
     /**
      * 把「备份码 / 备份文件文本」统一解析成明文 JSON。
-     * 加密串（`CBOX1:` 前缀）必须提供正确密码，否则抛异常。
+     * 加密串（`CBOX1:` / `CBOX2:` 前缀）必须提供正确密码，否则抛异常。
      */
     private fun resolveJson(token: String, password: String?): String =
         if (BackupCrypto.isEncryptedToken(token)) {

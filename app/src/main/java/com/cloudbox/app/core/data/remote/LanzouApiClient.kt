@@ -32,6 +32,7 @@ class LanzouApiClient @Inject constructor(
     private val retryInterceptor: RetryInterceptor,
     private val refererInterceptor: LanzouRefererInterceptor,
     private val uidInterceptor: LanzouUidInterceptor,
+    private val throttleInterceptor: ThrottleInterceptor,
     val cookieJar: CookiePersistenceJar,
     private val settingsStore: SettingsStore
 ) {
@@ -43,14 +44,15 @@ class LanzouApiClient @Inject constructor(
             .writeTimeout(AppConstants.TIMEOUT_WRITE_MS, TimeUnit.MILLISECONDS)
             .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
             .cookieJar(cookieJar)
-            // 顺序说明：Application 拦截器按注册顺序执行。
-            // 重试（最外层，重试整条链）→ UA → Referer 补全 → 域名重写（最内层，
-            // 保证 cookieJar 与 Referer 拼装看到的是真实 URL）
+            // 顺序说明：Application 拦截器按注册顺序执行，越靠前越外层。
+            // 重试（最外层，重试整条链）→ UA → Referer 补全 → uid 补全 →
+            // 域名重写 → 节流（最内层：每次真实网络请求都取号，重试也算）
             .addInterceptor(retryInterceptor)
             .addInterceptor(uaInterceptor)
             .addInterceptor(refererInterceptor)
             .addInterceptor(uidInterceptor)
             .addInterceptor(domainInterceptor)
+            .addInterceptor(throttleInterceptor)
         if (BuildConfig.DEBUG) {
             builder.addInterceptor(HttpLoggingInterceptor().apply {
                 level = HttpLoggingInterceptor.Level.BASIC

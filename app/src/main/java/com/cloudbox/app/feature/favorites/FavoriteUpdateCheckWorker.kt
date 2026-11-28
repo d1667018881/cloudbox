@@ -8,6 +8,7 @@ import androidx.core.app.NotificationCompat
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import com.cloudbox.app.core.data.local.datastore.SettingsStore
 import com.cloudbox.app.core.domain.repository.ShareRepository
 import dagger.assisted.Assisted
@@ -77,7 +78,21 @@ class FavoriteUpdateCheckWorker @AssistedInject constructor(
             return Result.success()
         }
 
-        val summary = shareRepository.checkFolderUpdates().getOrNull()
+        // V61：把逐项进度写进 WorkInfo（done/total/current），供后续任何界面
+        // 观察"检到第几个了"。这里用 setProgressAsync 而不是 setProgress：
+        // 回调是小写 lambda（非 suspend 上下文），拿不到 suspend 版本。
+        // 进度写失败不影响检查本身，所以 runCatching 兜住。
+        val summary = shareRepository.checkFolderUpdates { done, total, current ->
+            runCatching {
+                setProgressAsync(
+                    workDataOf(
+                        KEY_CHECK_DONE to done,
+                        KEY_CHECK_TOTAL to total,
+                        KEY_CHECK_CURRENT to current
+                    )
+                )
+            }
+        }.getOrNull()
 
         // 对齐原版 home_func.lua:6758：完成后再次记录时间戳
         settingsStore.setLastAutoCheckTime(System.currentTimeMillis())
@@ -125,5 +140,10 @@ class FavoriteUpdateCheckWorker @AssistedInject constructor(
     companion object {
         private const val CHANNEL_ID = "cloudbox_favorite_update"
         private const val NOTIFY_ID = 0x10B0
+
+        /** V61：Worker 进度字段（观察方按这三个 key 读 WorkInfo.progress） */
+        const val KEY_CHECK_DONE = "check_done"
+        const val KEY_CHECK_TOTAL = "check_total"
+        const val KEY_CHECK_CURRENT = "check_current"
     }
 }

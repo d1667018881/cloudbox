@@ -2,6 +2,7 @@ package com.cloudbox.app.feature.filelist
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.cloudbox.app.common.NameOrder
 import com.cloudbox.app.core.data.local.datastore.SettingsStore
 import com.cloudbox.app.core.domain.model.CloudFile
 import com.cloudbox.app.core.domain.model.ShareInfo
@@ -78,7 +79,11 @@ data class FileListUiState(
  *
  * 原版还支持"按中文名拼音排序"（Transliterator + `[一-龥]` 正则），
  * 且对低版本系统有守卫（`29 <= Build.VERSION.SDK_INT`）。这里用
- * [java.text.Collator] 实现，它是 java 标准库、全版本可用，效果等价且更简单。
+ * [NameOrder]（内部基于 [java.text.Collator] + 数字自然序）实现，全版本可用。
+ *
+ * V61 起从"直接 Collator 比较"换成 [NameOrder]：老写法没有数字自然序
+ * （`第10个` 排在 `第2个` 前面），且 SECONDARY 下大小写同名互相相等、
+ * 排序结果不稳定。规则见 [NameOrder] 注释。
  */
 enum class SortMode(val label: String) {
     /** 默认：保持服务端返回顺序（原版相当于"按时间"，因为服务端按 folder_id 倒序下发） */
@@ -91,14 +96,10 @@ enum class SortMode(val label: String) {
     /** 应用排序：永远文件夹在前、文件在后（网盘通用约定，原版也是如此） */
     fun apply(list: List<CloudFile>): List<CloudFile> {
         if (this == DEFAULT) return list
-        val collator = java.text.Collator.getInstance(java.util.Locale.CHINA).apply {
-            // 让中文按拼音、数字按数值比较，避免"第10个"排在"第2个"前面
-            strength = java.text.Collator.SECONDARY
-        }
         val cmp = Comparator<CloudFile> { a, b ->
             // 先按"是否文件夹"分组
             if (a.isFolder != b.isFolder) return@Comparator if (a.isFolder) -1 else 1
-            val c = collator.compare(a.name, b.name)
+            val c = NameOrder.compare(a.name, b.name)
             if (this == NAME_DESC) -c else c
         }
         return list.sortedWith(cmp)

@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -20,6 +21,19 @@ class ShareRepositoryImpl @Inject constructor(
     private val db: AppDatabase,
     private val directLinkRepo: DirectLinkRepository
 ) : ShareRepository {
+
+    /**
+     * V61：收藏检查互斥。
+     *
+     * 后台 Worker（启动懒检查）与收藏页「检查更新」按钮走的是同一个方法，
+     * 用户完全可能两边同时触发。并发检查有两个坏处：
+     * 1. 同一条收藏被两个任务各写一次结果，时间戳/红点互相覆盖；
+     * 2. 请求量翻倍，更容易撞上蓝奏云风控。
+     *
+     * 拿不到锁直接返回失败（UI 显示「正在检查收藏夹，请稍候」），
+     * 而不是排队等——排队会让用户点第二次后等上十几秒才看到结果。
+     */
+    private val updateCheckRunning = AtomicBoolean(false)
 
     override fun observeFavorites(): Flow<List<FavoriteShare>> =
         db.favoriteShareDao().observeAll().map { list -> list.map { it.toModel() } }
@@ -89,6 +103,9 @@ class ShareRepositoryImpl @Inject constructor(
     override suspend fun checkFolderUpdates(
         onProgress: (done: Int, total: Int, current: String) -> Unit
     ): Result<UpdateCheckSummary> = withContext(Dispatchers.IO) {
+        if (!updateCheckRunning.compareAndSet(false, true)) {
+            return@withContext Result.failure(IllegalStateException("正在检查收藏夹，请稍候"))
+        }
         runCatching {
             val folders = db.favoriteShareDao().getFolders()
             if (folders.isEmpty()) return@runCatching UpdateCheckSummary(0, 0, 0)
@@ -128,7 +145,7 @@ class ShareRepositoryImpl @Inject constructor(
                 failed = failedNames.size,
                 failedNames = failedNames
             )
-        }
+        }.also { updateCheckRunning.set(false) }
     }
 
     override suspend fun clearUpdateFlag(url: String) {

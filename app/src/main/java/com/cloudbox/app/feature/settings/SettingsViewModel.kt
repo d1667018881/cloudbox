@@ -663,7 +663,7 @@ class SettingsViewModel @Inject constructor(
 
     /**
      * 生成「备份码」（可复制 / 分享的文本形式）。
-     * password 为空 → 明文 JSON 文本；非空 → 加密成 `CBOX1:` 串（见 BackupCrypto）。
+     * password 为空 → 明文 JSON 文本；非空 → 加密成 `CBOX2:` 信封串（见 BackupCrypto）。
      */
     fun buildBackupCode(password: String?) {
         if (_uiState.value.dataBusy) return

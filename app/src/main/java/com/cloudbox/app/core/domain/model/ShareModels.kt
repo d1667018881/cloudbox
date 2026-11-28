@@ -49,12 +49,11 @@ enum class DownloadSortMode(val label: String) {
     fun apply(list: List<DownloadTask>): List<DownloadTask> = when (this) {
         TIME_DESC -> list.sortedByDescending { it.createdAt }
         TIME_ASC -> list.sortedBy { it.createdAt }
-        NAME_ASC -> {
-            val collator = java.text.Collator.getInstance(java.util.Locale.CHINA).apply {
-                strength = java.text.Collator.SECONDARY
-            }
-            list.sortedWith(Comparator { a, b -> collator.compare(a.fileName, b.fileName) })
-        }
+        NAME_ASC -> list.sortedWith(
+            // V61：换成 NameOrder —— 数字自然序 + 稳定兜底（Collator 直比会把
+            // `第10个` 排在 `第2个` 前面，且大小写同名判等导致顺序抖动）
+            Comparator { a, b -> com.cloudbox.app.common.NameOrder.compare(a.fileName, b.fileName) }
+        )
         SIZE_DESC -> list.sortedByDescending { it.bytesTotal }
     }
 }

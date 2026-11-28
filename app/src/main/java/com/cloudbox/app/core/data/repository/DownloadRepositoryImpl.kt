@@ -294,6 +294,9 @@ class DownloadRepositoryImpl @Inject constructor(
             )
             // 桌面 UA + Referer：否则 403（需求规格 8 节）
             .addRequestHeader("User-Agent", AppConstants.DESKTOP_UA)
+            // V61：禁止 gzip 透明解压 —— 挑战页被裸 gzip 包裹时，解压后落盘的
+            // 是 HTML 文本而不是原文件，V47 的文件头识别也会因此失效。
+            .addRequestHeader("Accept-Encoding", "identity")
         referer?.let { request.addRequestHeader("Referer", it) }
         // Cookie：DownloadManager 读不到 OkHttp 的 CookieJar，必须显式带，
         // 否则风控命中时下到的是 acw_sc__v2 挑战 HTML（详见类注释与 [cookieHeaderFor]）。
@@ -333,6 +336,18 @@ class DownloadRepositoryImpl @Inject constructor(
                         // gzip（1f 8b，裸包裹挑战页）或 HTML 文本 → 判失败并清掉垃圾文件，
                         // 用户重试即走新解析链路。真 .gz 文件名以 .gz 结尾的除外。
                         if (isFakeDownload(cursor, record)) {
+                            deleteLocalFile(record.downloadId)
+                            downloadManager.remove(record.downloadId)
+                            return@runCatching DownloadTask(
+                                record.downloadId, record.fileName, record.mimeType,
+                                DownloadManager.STATUS_FAILED, 0, 0,
+                                record.referer, record.url, record.paused, record.createdAt
+                            )
+                        }
+                        // V61：字节数校验 —— 服务端中途断流/被风控掐断时，DownloadManager
+                        // 仍可能报 SUCCESSFUL 但字节数不足（比文件头识别更早、更普适的一道）。
+                        // total 或 downloaded 未知（<=0）时跳过，避免误判。
+                        if (total > 0 && downloaded > 0 && downloaded != total) {
                             deleteLocalFile(record.downloadId)
                             downloadManager.remove(record.downloadId)
                             return@runCatching DownloadTask(
